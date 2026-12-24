@@ -91,6 +91,8 @@ def measure(
 
     modules = {}
     for name, info in data["files"].items():
+        # coverage json keys use the platform separator; module names are POSIX
+        name = name.replace("\\", "/")
         summary = info["summary"]
         modules[name] = ModuleCoverage(
             module=name,

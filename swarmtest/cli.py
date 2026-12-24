@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -100,6 +102,9 @@ def build_demo_repo(dest: Path) -> Path:
         subprocess.run(command, cwd=str(dest), check=True, capture_output=True, text=True)
     return dest
 
+def _remove_readonly(func, path, exc_info):
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
 
 def cmd_demo(args) -> int:
     root = Path(tempfile.mkdtemp(prefix="swarmtest-demo-"))
@@ -121,7 +126,7 @@ def cmd_demo(args) -> int:
         return 0 if report["final_suite_passed"] else 1
     finally:
         if not args.keep:
-            shutil.rmtree(root)
+            shutil.rmtree(root, onerror=_remove_readonly)
 
 
 def cmd_study(args) -> int:

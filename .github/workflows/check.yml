@@ -18,6 +18,7 @@ jobs:
       - name: Test scheduler, worktrees and gates
         run: python -m pytest
       - name: Run the installed offline demo
+        if: always()
         working-directory: ${{ runner.temp }}
         run: swarmtest demo
   windows:
@@ -35,5 +36,6 @@ jobs:
       - name: Test scheduler, worktrees and gates
         run: python -m pytest
       - name: Run the installed offline demo
+        if: always()
         working-directory: ${{ runner.temp }}
         run: swarmtest demo

@@ -175,7 +175,14 @@ def test_the_demo_keeps_its_root_and_prints_the_paths_when_asked(tmp_path, monke
 
 
 def test_the_demo_removes_a_read_only_file_instead_of_dying_on_it(tmp_path):
-    """The Windows crash: rmtree hit a read-only file and the demo died after passing."""
+    """The handler on the file that made Windows crash.
+
+    This cannot fail on Linux and is not skipped for it: unlink removes a read-only
+    file here whatever its mode, so the assertion covers the handler and not the
+    platform. The proof that the handler is reached where it matters is the windows
+    CI job, which runs `swarmtest demo` and would fail on a regression. Do not try to
+    make this reproduce the Windows error; assert the wiring instead, below.
+    """
     read_only = tmp_path / "read-only.txt"
     read_only.write_text("written by git, mode 0444 on a Windows checkout")
     os.chmod(read_only, stat.S_IREAD)
@@ -208,3 +215,27 @@ def test_python_dash_m_runs_the_same_command_line(repo, monkeypatch):
 
     assert exc.value.code == 0
     assert seen["argv"] is None
+
+
+def test_the_demo_wires_the_read_only_handler_into_rmtree(tmp_path, monkeypatch):
+    """The Windows fix is one keyword argument, and nothing else in the suite sees it.
+
+    Deleting `onerror=_remove_readonly` from cmd_demo brings the Windows crash back and
+    leaves every other test green, because a read-only file deletes on Linux anyway.
+    So this asserts what rmtree was called with rather than what happens to a file: the
+    wiring is the thing under test, and it is testable on every platform.
+    """
+    root = tmp_path / "demo-root"
+    monkeypatch.setattr(cli.tempfile, "mkdtemp", lambda prefix="": str(root))
+    monkeypatch.setattr(cli, "Swarm", _StubSwarm)
+    calls = []
+
+    def fake_rmtree(path, **kwargs):
+        calls.append((path, kwargs))
+
+    monkeypatch.setattr(cli.shutil, "rmtree", fake_rmtree)
+
+    assert cli.cmd_demo(_demo_args()) == 0
+    assert len(calls) == 1
+    assert calls[0][0] == root
+    assert calls[0][1] == {"onerror": cli._remove_readonly}

@@ -154,6 +154,10 @@ def test_the_mutation_gate_keeps_a_test_that_kills_a_mutant(repo, tmp_path):
     assert ticket["kill_rate"] and ticket["kill_rate"] > 0
     assert report["mutants_killed"] >= 1
     assert report["yield_per_ticket"] > 0
+    # The end-of-run rule only ever sees a merge the gate did not score, so with the
+    # gate on no merged ticket may be missing a kill rate. This is the precondition
+    # that keeps the comment on `_finalize`'s end-of-run loop true.
+    assert all(t["kill_rate"] is not None for t in report["tickets"] if t["state"] == "merged")
 
 
 def test_the_mutation_gate_catches_the_leftover_dependency_first(repo, tmp_path):

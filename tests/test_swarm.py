@@ -171,6 +171,34 @@ def test_the_mutation_gate_catches_the_leftover_dependency_first(repo, tmp_path)
     assert kinds.index("rejected_by_gate") < kinds.index("verify_integration")
 
 
+def test_the_end_of_run_rule_quarantines_a_merge_no_gate_scored(repo, tmp_path):
+    """The end-of-run rule, reached the way the command line reaches it.
+
+    The gate records a kill rate for every ticket it sees and the end-of-run loop
+    skips any ticket that has one, so the only merge it scores is one made without
+    a number: a pass run with mutation off, resumed with it on. That pass merges a
+    test that asserts nothing, and this one has to quarantine it and still leave a
+    suite that passes.
+    """
+    plan = {"add": ["weak"]}
+    first = run_swarm(repo, tmp_path, plan=plan, workers=1, mutation=False)
+    assert first["counts"] == {"merged": 3}
+    assert states(first)["m.add"]["kill_rate"] is None
+
+    report = run_swarm(repo, tmp_path, plan=plan, workers=1, mutation=True, resume=True)
+    ticket = states(report)["m.add"]
+
+    assert ticket["state"] == "quarantined"
+    assert ticket["kill_rate"] == 0.0
+    assert "removed tests/test_m__add.py" in ticket["note"]
+    assert "tests/test_m__add.py" not in report["final_files"]
+    assert report["counts"] == {"merged": 2, "quarantined": 1}
+    # the deleted file must not be handed to the final run, and the merge it was
+    # taken from must not still be counted as kept
+    assert report["final_suite_passed"] is True
+    assert report["invariants"] == []
+
+
 def test_the_repos_own_tests_are_not_counted_as_ours(repo, tmp_path):
     """The integration tree is a checkout of the target, so its suite is not our work.
 

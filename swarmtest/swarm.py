@@ -429,6 +429,13 @@ class Swarm:
         merged = [t for t in tickets if t.state == MERGED]
 
         if self.cfg.mutation:
+            # Only a merge that nothing scored reaches this loop. The gate records a
+            # kill rate for every ticket it sees and the guard below skips those, so
+            # what is scored here is a merge made without a number: by a pass run with
+            # mutation off and then resumed with it on, or by a caller that sets
+            # mutation_gate=False. The gate scoring `gate_mutants` and this scoring
+            # `mutation_limit` never disagree over one ticket, because the gate's own
+            # number stops the second scoring from happening at all.
             for ticket in merged:
                 if not ticket.test_file or ticket.kill_rate is not None:
                     continue
@@ -449,9 +456,17 @@ class Swarm:
                     (self.integration / ticket.test_file).unlink(missing_ok=True)
                     removed = ticket.test_file
                     ticket.test_file = None  # a deleted file is not a kept file
-                    self.queue.finish(ticket, QUARANTINED,
-                                      note=f"kill rate {result.rate:.2f} over {result.total} mutants; "
-                                           f"removed {removed}")
+                    # `finish` refuses a ticket that is already terminal, and this one
+                    # merged before this pass or in an earlier one, so the quarantine is
+                    # written over the merge instead of transitioned from a claim.
+                    # Without this the file was deleted while the queue still listed it
+                    # as kept, and the final suite was handed a path that no longer
+                    # existed: three merges reported, a red suite.
+                    ticket.state = QUARANTINED
+                    ticket.note = (f"kill rate {result.rate:.2f} over {result.total} mutants; "
+                                   f"removed {removed}")
+                    ticket.history.append(QUARANTINED)
+                    self.queue.save(ticket)
                     self.log.emit("quarantined", ticket=ticket.id, rate=round(result.rate, 3))
 
         tickets = self.queue.tickets()

@@ -45,8 +45,8 @@ swarmtest/coverage.py   the coverage gate
 swarmtest/ddmin.py      test minimisation
 swarmtest/verify.py     runs pytest on what was generated
 swarmtest/worktree.py   the scratch checkouts
-tests/                  the suite: 75% of lines covered, with baseline.py (18%), cli.py (16%) and
-                        the three-line __main__.py (0%) the gaps
+tests/                  the suite: 74% of lines covered, with baseline.py (36%), cli.py (16%) and
+                        the three-line __main__.py now at 100%, leaving cli.py the main gap
 evidence/               sanitized reports that a claim in the docs points at
 ```
 

@@ -14,19 +14,40 @@ class Handler(BaseHTTPRequestHandler):
     seen = 0
     retry_after = "0"
 
+    def _probe(self, note):
+        import time
+        port = self.client_address[1] if self.client_address else 0
+        conn = self.headers.get("Connection") if getattr(self, "headers", None) else None
+        print(f"S {time.time():.3f} client_port={port} conn_hdr={conn} seen={type(self).seen} {note}",
+              flush=True)
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except Exception as exc:  # a server-side abort has to be visible too
+            self._probe(f"server error {type(exc).__name__}: {exc}")
+            raise
+
+    def finish(self):
+        self._probe("closing connection")
+        super().finish()
+
     def do_POST(self):  # noqa: N802
         type(self).seen += 1
+        self._probe("POST start")
         if type(self).seen <= type(self).limit:
             self.send_response(429)
             self.send_header("retry-after", type(self).retry_after)
             self.end_headers()
             self.wfile.write(b'{"error": "rate limited"}')
+            self._probe("sent 429")
             return
         body = json.dumps({"choices": [{"message": {"content": "```python\nfrom m import f\n\ndef test_f():\n    assert f() == 1\n```"}}]})
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.end_headers()
         self.wfile.write(body.encode())
+        self._probe("sent 200")
 
     def log_message(self, *args):
         pass
@@ -51,7 +72,16 @@ def test_a_429_is_waited_out_and_the_same_request_retried(server, monkeypatch):
     Handler.limit = 2
     backend = ApiBackend(model="test-model", base_url=f"http://127.0.0.1:{server.server_port}")
 
-    code = backend.write_tests(request())
+    import time
+    print(f"C {time.time():.3f} attempt 1 (limit={Handler.limit})", flush=True)
+    try:
+        code = backend.write_tests(request())
+    except Exception as exc:
+        print(f"C {time.time():.3f} failed after requests={backend.requests} "
+              f"limited={backend.limited} server_seen={Handler.seen}: "
+              f"{type(exc).__name__}: {exc}", flush=True)
+        raise
+    print(f"C {time.time():.3f} ok requests={backend.requests} server_seen={Handler.seen}", flush=True)
 
     assert code.startswith("from m import f")
     assert backend.requests == 3  # two refusals, then the real call
@@ -65,8 +95,15 @@ def test_it_gives_up_after_the_waits_are_spent(server, monkeypatch):
     Handler.limit = 99
     backend = ApiBackend(model="test-model", base_url=f"http://127.0.0.1:{server.server_port}", max_waits=2)
 
-    with pytest.raises(RateLimitExhausted):
-        backend.write_tests(request())
+    import time
+    print(f"C {time.time():.3f} attempt 1 (limit={Handler.limit}, max_waits={backend.max_waits})", flush=True)
+    try:
+        with pytest.raises(RateLimitExhausted):
+            backend.write_tests(request())
+    except BaseException as exc:
+        print(f"C {time.time():.3f} ended with {type(exc).__name__} after requests={backend.requests} "
+              f"limited={backend.limited} server_seen={Handler.seen}", flush=True)
+        raise
     assert backend.limited >= 3
 
 

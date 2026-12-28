@@ -1,6 +1,6 @@
 import json
 
-from conftest import CASES
+from conftest import CASES, make_repo
 from swarmtest.model import ScriptedBackend
 from swarmtest.swarm import RunConfig, Swarm, discover_functions
 
@@ -203,25 +203,49 @@ def test_the_end_of_run_rule_quarantines_a_merge_no_gate_scored(repo, tmp_path):
     assert report["invariants"] == []
 
 
-def test_a_merge_keeps_the_numbers_of_the_test_that_merged(repo, tmp_path):
+def test_a_merge_keeps_the_numbers_of_the_test_that_merged(tmp_path):
     """A rejected attempt's score must not survive on the ticket that replaces it.
 
     The demo's safe_div row was this: 0 of 3 recorded for a test that killed 3 of 3,
     because the gate wrote its numbers only when it rejected.
+
+    The function here has eight breakable sites, so the gate's three injected mutants
+    and the end-of-run four are different totals. That is what makes the assertion
+    able to see the difference: a ticket rescored at the end reads `4/4` where the
+    gate said `3/3`, and a test that only asked for a non-zero score would pass on
+    both. The shared `repo` fixture cannot show it, its functions have three sites
+    at most and both totals come out the same.
     """
-    report = run_swarm(repo, tmp_path, plan={"is_positive": ["artifact_dependent", "strong"]},
-                       mutation=True, mutation_limit=4)
-    ticket = states(report)["m.is_positive"]
+    target = make_repo(tmp_path / "repo", {
+        "s.py": (
+            "def score(a, b):\n"
+            "    if a > b:\n"
+            "        return a * 2 + 1\n"
+            "    return b - 1\n"
+        ),
+    })
+    cases = {"score": [{"args": [3, 1], "expected": 7}, {"args": [1, 3], "expected": 2}]}
+    config = RunConfig(
+        target=target, scratch=tmp_path / "run",
+        backend=ScriptedBackend(cases=cases, plan={"score": ["artifact_dependent", "strong"]}),
+        workers=1, mutation=True, mutation_limit=4, flaky_check=False,
+    )
+    report = Swarm(config).run()
+    ticket = states(report)["s.score"]
+
+    events = [json.loads(line) for line in open(report["events"])]
+    gate = [event for event in events
+            if event["event"] == "mutation_gate" and event.get("ticket") == "s--score"]
+    assert gate[0]["killed"] == 0  # the attempt the gate threw away
+    merged_score = gate[-1]  # the attempt that merged
+    assert merged_score["total"] == 3  # the gate's limit, not the end-of-run four
 
     assert ticket["state"] == "merged"
     assert ticket["attempts"] == 1
-    assert ticket["kill_rate"] > 0
-    assert not ticket["mutants"].startswith("0/")
-    events = [json.loads(line) for line in open(report["events"])]
-    scores = [event for event in events
-              if event["event"] == "mutation_gate" and event.get("ticket") == "m--is_positive"]
-    assert scores[0]["killed"] == 0  # the attempt the gate threw away
-    assert scores[-1]["killed"] > 0  # the one that merged, and the number on the ticket
+    # the number on the ticket is the gate's score for the attempt that merged:
+    # not the rejected attempt's zero, and not a rescore at the end of the run
+    assert ticket["mutants"] == f"{merged_score['killed']}/{merged_score['total']}"
+    assert ticket["kill_rate"] == round(merged_score["rate"], 3)
 
 
 def test_the_report_separates_no_end_of_run_scoring_from_finding_nothing(repo, tmp_path):

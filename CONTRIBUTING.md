@@ -3,6 +3,8 @@
 `swarmtest` is a study harness. It generates tests for a target with a model, gates what comes back
 through mutation and coverage, and reports what the gating bought against a single-agent baseline.
 
+**Where to start.** The open asks across this family, each with the command that decides it is done, are in [contributing.md](https://github.com/phanindrasai27/evidence/blob/main/contributing.md). This repository's own open asks are the issues labelled [`good first issue`](https://github.com/phanindrasai27/swarmtest/labels/good%20first%20issue), and `kind:` and `size:` on each one say what it is and how long it should take.
+
 ## Set up
 
 Python 3.9 or newer and Git. CI runs the suite and the demo on 3.10, which is the version to develop

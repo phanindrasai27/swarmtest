@@ -2,6 +2,8 @@
 
 `swarmtest` is a Python test-generation harness for maintainers who want evidence before accepting a generated test. It assigns work to separate Git worktrees, runs each candidate on its own, checks it with the combined suite, and measures whether it fails against deliberate small code changes. It records the decision for each ticket instead of counting every generated file as a success. The idea of using worker queues and worktrees for agent-written tests is not new; the focus here is making acceptance decisions observable.
 
+`swarmtest` is one of eight repositories from the same work. [Where to start](https://github.com/phanindrasai27/evidence) says which one to open if your problem is retrieval, or a check on an answer rather than on a test.
+
 ## Run the offline demo
 
 Use Python 3.10, Git and a virtual environment. No model API, key, or private input is needed for the demo or test suite.

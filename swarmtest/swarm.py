@@ -268,8 +268,14 @@ class Swarm:
             ticket.mutants_total = verdict.total
             ticket.kill_rate = round(verdict.rate, 3)
             self.log.emit("mutation_gate", ticket=ticket.id, **verdict.as_dict())
+            # Written here, not at the merge. `finish` applies only the fields it is
+            # given, so a rate set on this ticket and left unsaved was lost: a ticket
+            # rejected once carried its rejected attempt's numbers for the rest of the
+            # run, and the end-of-run rule skipped it because it appeared to have been
+            # scored already. The demo's safe_div row was that: 0 of 3 recorded for a
+            # test that killed 3 of 3.
+            self.queue.save(ticket)
             if verdict.total and verdict.killed == 0:
-                self.queue.save(ticket)
                 self._reject(ticket, (
                     f"test kills none of the {verdict.total} mutants of {ticket.function} "
                     f"(survivors: {', '.join(verdict.survivors[:3])}). A test that passes "
@@ -283,6 +289,7 @@ class Swarm:
                 # tell a gate that did not apply from a test that did not run.
                 ticket.note = verdict.note or "no mutants generated"
                 ticket.mutation_note = verdict.note or "no mutants generated"
+                self.queue.save(ticket)  # the note has to outlive the merge too
 
         with self._merge_lock:
             ok, error = self._merge(worktree, rel, ticket)
@@ -427,6 +434,11 @@ class Swarm:
         final = run_pytest(self.integration, files, env=self.worktrees.env(self.integration),
                            timeout=self.cfg.timeout)
         merged = [t for t in tickets if t.state == MERGED]
+        # How many tickets this pass scored after the queue drained. Zero means no
+        # end-of-run scoring happened at all, which is the gate-on case; a run where
+        # scoring happened and found nothing to quarantine reports the count it
+        # scored, so the two zeros cannot be confused.
+        end_of_run_scored = 0
 
         if self.cfg.mutation:
             # Only a merge that nothing scored reaches this loop. The gate records a
@@ -435,10 +447,13 @@ class Swarm:
             # mutation off and then resumed with it on, or by a caller that sets
             # mutation_gate=False. The gate scoring `gate_mutants` and this scoring
             # `mutation_limit` never disagree over one ticket, because the gate's own
-            # number stops the second scoring from happening at all.
+            # number stops the second scoring from happening at all. That also bounds
+            # `min_kill_rate`: it is checked here, so it can only bite in those same
+            # two cases, never on a run with the gate on.
             for ticket in merged:
                 if not ticket.test_file or ticket.kill_rate is not None:
                     continue
+                end_of_run_scored += 1
                 result = mutation_score(
                     self.integration, ticket.file, ticket.function, ticket.test_file,
                     env=self.worktrees.env(self.integration),
@@ -495,6 +510,7 @@ class Swarm:
             "workers": self.cfg.workers,
             "duration_s": round(time.time() - started, 1),
             "counts": counts,
+            "end_of_run_scored": end_of_run_scored,
             "invariants": invariants,
             "numbers_valid": not invariants,
             "planned": len(tickets),
@@ -557,6 +573,8 @@ def summary(report: dict) -> str:
         f"final suite: {'PASS' if report['final_suite_passed'] else 'FAIL'}  "
         f"({len(report['final_files'])} test files kept)",
     ]
+    if report.get("end_of_run_scored"):
+        lines.append(f"scored after the queue drained: {report['end_of_run_scored']}")
     for ticket in report["tickets"]:
         line = f"  {ticket['state']:<11} {ticket['key']:<28} tries={ticket['attempts']}"
         if ticket.get("kill_rate") is not None:

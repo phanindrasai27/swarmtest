@@ -203,6 +203,40 @@ def test_the_end_of_run_rule_quarantines_a_merge_no_gate_scored(repo, tmp_path):
     assert report["invariants"] == []
 
 
+def test_a_merge_keeps_the_numbers_of_the_test_that_merged(repo, tmp_path):
+    """A rejected attempt's score must not survive on the ticket that replaces it.
+
+    The demo's safe_div row was this: 0 of 3 recorded for a test that killed 3 of 3,
+    because the gate wrote its numbers only when it rejected.
+    """
+    report = run_swarm(repo, tmp_path, plan={"is_positive": ["artifact_dependent", "strong"]},
+                       mutation=True, mutation_limit=4)
+    ticket = states(report)["m.is_positive"]
+
+    assert ticket["state"] == "merged"
+    assert ticket["attempts"] == 1
+    assert ticket["kill_rate"] > 0
+    assert not ticket["mutants"].startswith("0/")
+    events = [json.loads(line) for line in open(report["events"])]
+    scores = [event for event in events
+              if event["event"] == "mutation_gate" and event.get("ticket") == "m--is_positive"]
+    assert scores[0]["killed"] == 0  # the attempt the gate threw away
+    assert scores[-1]["killed"] > 0  # the one that merged, and the number on the ticket
+
+
+def test_the_report_separates_no_end_of_run_scoring_from_finding_nothing(repo, tmp_path):
+    """0 has to mean the loop did not run, or the field is not worth having."""
+    gate_on = run_swarm(repo, tmp_path, plan={}, mutation=True)
+    assert gate_on["counts"] == {"merged": 3}
+    assert gate_on["end_of_run_scored"] == 0  # every merge was scored by the gate
+
+    plan = {"add": ["weak"]}
+    first = run_swarm(repo, tmp_path, plan=plan, mutation=False)
+    assert first["end_of_run_scored"] == 0  # mutation off: the loop cannot run
+    resumed = run_swarm(repo, tmp_path, plan=plan, mutation=True, resume=True)
+    assert resumed["end_of_run_scored"] == 3  # three merges with no rate, all scored
+
+
 def test_the_repos_own_tests_are_not_counted_as_ours(repo, tmp_path):
     """The integration tree is a checkout of the target, so its suite is not our work.
 

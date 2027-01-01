@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .model import ApiBackend, CliBackend, ScriptedBackend
 from .study import ABLATIONS, run_study
-from .swarm import RunConfig, Swarm, discover_functions, summary
+from .swarm import RunConfig, Swarm, plan_tickets, summary
 
 FIXTURES = Path(__file__).resolve().parent / "demo_fixtures"
 
@@ -54,9 +54,11 @@ def _backend(args):
 
 
 def cmd_plan(args) -> int:
-    tickets = discover_functions(Path(args.target))
+    tickets, skipped = plan_tickets(Path(args.target))
     for ticket in tickets:
         print(f"{ticket.module}.{ticket.function}  ({ticket.file})")
+    if skipped:
+        print(f"{skipped} skipped (generated test already exists)")
     print(f"\n{len(tickets)} tickets")
     return 0
 

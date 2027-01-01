@@ -92,6 +92,19 @@ def discover_functions(target: Path) -> list:
     return tickets
 
 
+def generated_test_path(ticket: Ticket, test_dir: str) -> str:
+    return (f"{test_dir}/test_{ticket.module.replace('.', '_')}__"
+            f"{ticket.function.replace('.', '_')}.py")
+
+
+def plan_tickets(target: Path, test_dir: str = "tests", only_modules=None) -> tuple:
+    candidates = [t for t in discover_functions(target)
+                  if not only_modules or t.module in only_modules]
+    pending = [t for t in candidates
+               if not (target / generated_test_path(t, test_dir)).is_file()]
+    return pending, len(candidates) - len(pending)
+
+
 @dataclass
 class RunConfig:
     target: Path
@@ -137,15 +150,13 @@ class Swarm:
 
     # -- planning ----------------------------------------------------------
     def plan(self) -> list:
-        tickets = [
-            t for t in discover_functions(self.cfg.target)
-            if not self.cfg.only_modules or t.module in self.cfg.only_modules
-        ]
+        tickets, skipped = plan_tickets(
+            self.cfg.target, self.cfg.test_dir, self.cfg.only_modules)
         if self.cfg.limit:
             tickets = tickets[:self.cfg.limit]
         for ticket in tickets:
             self.queue.add(ticket)
-        self.log.emit("planned", count=len(tickets))
+        self.log.emit("planned", count=len(tickets), skipped=skipped)
         # The plan is the record of what the set is, so a resumed pass can put back
         # a ticket whose file did not survive a restart instead of quietly shrinking.
         (self.cfg.scratch / "plan.json").write_text(
@@ -234,8 +245,7 @@ class Swarm:
             self._retry(ticket, f"generated file never mentions {ticket.function}")
             return
 
-        rel = (f"{self.cfg.test_dir}/test_{ticket.module.replace('.', '_')}__"
-               f"{ticket.function.replace('.', '_')}.py")
+        rel = generated_test_path(ticket, self.cfg.test_dir)
         target = worktree / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(code)

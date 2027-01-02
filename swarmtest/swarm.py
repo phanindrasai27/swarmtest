@@ -98,11 +98,34 @@ def generated_test_path(ticket: Ticket, test_dir: str) -> str:
 
 
 def plan_tickets(target: Path, test_dir: str = "tests", only_modules=None) -> tuple:
+    """(pending, skipped, empty).
+
+    A ticket is finished when a generated test file with its name is there and has something in
+    it. Existence alone is not enough: the write path creates the file and then writes the code
+    into it, so a run that dies in between, a disk-full write, or a merge that leaves conflict
+    markers leaves a file that exists and cannot pass. Skipping on that plans the ticket out of
+    every later run and reports it as finished, which is the silent drop the plan record exists to
+    prevent. So an empty file is reported as its own finding and its ticket stays in the plan:
+    "1 skipped" then cannot cover a file that cannot pass.
+
+    Empty is decided by whether there is anything in the file, not by whether it parses or names
+    the ticket's function. A half-written file parses as often as not, and a file that mentions
+    the function can still be a fragment, so either test would let the case this exists for walk
+    through.
+    """
     candidates = [t for t in discover_functions(target)
                   if not only_modules or t.module in only_modules]
-    pending = [t for t in candidates
-               if not (target / generated_test_path(t, test_dir)).is_file()]
-    return pending, len(candidates) - len(pending)
+    pending, empty, skipped = [], [], 0
+    for ticket in candidates:
+        path = target / generated_test_path(ticket, test_dir)
+        if not path.is_file():
+            pending.append(ticket)
+        elif not path.read_text(encoding="utf-8", errors="replace").strip():
+            empty.append((ticket, str(path)))
+            pending.append(ticket)
+        else:
+            skipped += 1
+    return pending, skipped, empty
 
 
 @dataclass
@@ -150,13 +173,15 @@ class Swarm:
 
     # -- planning ----------------------------------------------------------
     def plan(self) -> list:
-        tickets, skipped = plan_tickets(
+        tickets, skipped, empty = plan_tickets(
             self.cfg.target, self.cfg.test_dir, self.cfg.only_modules)
+        for ticket, path in empty:
+            self.log.emit("empty_generated_test", ticket=ticket.id, path=path)
         if self.cfg.limit:
             tickets = tickets[:self.cfg.limit]
         for ticket in tickets:
             self.queue.add(ticket)
-        self.log.emit("planned", count=len(tickets), skipped=skipped)
+        self.log.emit("planned", count=len(tickets), skipped=skipped, empty=len(empty))
         # The plan is the record of what the set is, so a resumed pass can put back
         # a ticket whose file did not survive a restart instead of quietly shrinking.
         (self.cfg.scratch / "plan.json").write_text(

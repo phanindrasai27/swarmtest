@@ -54,11 +54,14 @@ def _backend(args):
 
 
 def cmd_plan(args) -> int:
-    tickets, skipped = plan_tickets(Path(args.target))
+    tickets, skipped, empty = plan_tickets(Path(args.target))
     for ticket in tickets:
         print(f"{ticket.module}.{ticket.function}  ({ticket.file})")
     if skipped:
-        print(f"{skipped} skipped (generated test already exists)")
+        print(f"{skipped} skipped (generated test already exists and has content)")
+    for ticket, path in empty:
+        print(f"{ticket.module}.{ticket.function}: {path} exists and is empty, "
+              f"so it is planned rather than skipped")
     print(f"\n{len(tickets)} tickets")
     return 0
 
